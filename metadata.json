@@ -1,0 +1,6 @@
+{
+  "name": "AI CyberShield",
+  "description": "Phase 1 100% Python (Kivy/KivyMD) cybersecurity and digital privacy core application with secure authentication, SQLite storage, audit logging, dashboard, and settings.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

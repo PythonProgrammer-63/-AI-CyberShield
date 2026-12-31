@@ -1,0 +1,24 @@
+# AI CyberShield — Complete 100% Python Dependencies
+
+# Core GUI (Android & Desktop)
+Kivy>=2.3.0
+kivymd>=1.2.0
+
+# Security & Cryptography (pure-Python stdlib fallbacks included)
+argon2-cffi>=23.1.0
+cryptography>=42.0.0
+
+# Reports (built-in pure-Python PDF 1.4 fallback included)
+reportlab>=4.1.0
+
+# Testing
+pytest>=8.0.0
+
+# --- Optional Desktop / AI / Network / API Enhancements ---
+# psutil>=5.9.0                # Richer network interface & process telemetry
+# scikit-learn>=1.4.0          # Enables IsolationForest anomaly detector mode
+# fastapi>=0.110.0             # Optional REST backend (--serve-api)
+# uvicorn>=0.29.0              # ASGI server for FastAPI
+# llama-cpp-python>=0.2.70     # Local offline GGUF LLM for AI Assistant
+# pyttsx3>=2.90                # Optional desktop voice output (TTS)
+# pyinstaller>=6.5.0           # Windows/Linux executable packaging
