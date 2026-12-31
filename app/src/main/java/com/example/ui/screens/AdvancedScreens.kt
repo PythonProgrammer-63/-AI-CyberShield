@@ -5,29 +5,40 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +57,7 @@ import com.example.ui.theme.CyberSuccess
 import com.example.ui.theme.CyberWarning
 import com.example.viewmodel.CyberShieldViewModel
 import com.example.viewmodel.DashboardUiState
+import com.example.viewmodel.PendingApkDecision
 import com.example.viewmodel.ShieldTab
 import com.example.viewmodel.SubScreen
 
@@ -59,15 +71,151 @@ private fun AdvHeader(title: String, onBack: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ApkInstallDecisionDialog(
+    decision: PendingApkDecision,
+    onInstall: () -> Unit,
+    onBlock: () -> Unit,
+    onShareReport: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scan = decision.report.entity
+    val isBlocked = decision.alreadyBlocked != null
+    val isHighRisk = scan.riskScore >= 65 || isBlocked
+    val accent = when {
+        isHighRisk -> CyberDanger
+        scan.riskScore >= 30 -> CyberWarning
+        else -> CyberSuccess
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    StatusPill(
+                        if (isBlocked) "BLOCKED BY POLICY" else "RISK ${scan.riskScore}/100",
+                        accent,
+                    )
+                    StatusPill("API ${scan.targetSdk}", CyberSky)
+                }
+                Text(scan.fileName, style = MaterialTheme.typography.titleLarge)
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(scan.verdict, style = MaterialTheme.typography.titleMedium, color = accent)
+                if (isBlocked) {
+                    Text(
+                        "Previously blocked: ${decision.alreadyBlocked?.reason}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = CyberDanger,
+                    )
+                }
+                Text(
+                    "Package: ${scan.packageName}\nVersion: ${scan.versionName} • Debuggable: ${if (scan.isDebuggable) "YES" else "No"}\nDEX: ${scan.dexCount} • Native .so: ${scan.nativeLibsCount}\nSHA-256: ${scan.sha256.take(28)}…",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CyberSky,
+                )
+                Text("Critical Permissions (${decision.report.criticalPermissions.size}/${decision.report.allPermissionsCount})", style = MaterialTheme.typography.titleMedium)
+                if (decision.report.criticalPermissions.isEmpty()) {
+                    Text("No critical/sensitive permissions requested.", style = MaterialTheme.typography.bodyMedium, color = CyberSuccess)
+                } else {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        decision.report.criticalPermissions.forEach { perm ->
+                            StatusPill(perm, CyberDanger)
+                        }
+                    }
+                }
+                Text("Security Findings", style = MaterialTheme.typography.titleMedium)
+                Text(scan.findings, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!decision.report.isValidPackage) {
+                    Text(
+                        "Cannot install: ${decision.report.parseError ?: "This file is not a valid signed Android APK package."}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = CyberDanger,
+                    )
+                }
+                Text(
+                    "If you choose 'Do Not Install & Block', AI CyberShield immediately deletes the staged APK copy and permanently blocks this package & SHA-256 locally. Android apps cannot remotely disable or block an app on its external server — use 'Report APK' to share threat evidence.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(
+                    onClick = onShareReport,
+                    modifier = Modifier.fillMaxWidth().testTag("apk_share_report_button"),
+                ) {
+                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.padding(end = 6.dp))
+                    Text("Report / Share APK Evidence")
+                }
+            }
+        },
+        confirmButton = {
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onBlock,
+                    colors = ButtonDefaults.buttonColors(containerColor = CyberDanger),
+                    modifier = Modifier.fillMaxWidth().testTag("apk_decline_block_button"),
+                ) {
+                    Icon(Icons.Rounded.Block, contentDescription = null, modifier = Modifier.padding(end = 6.dp))
+                    Text("Do Not Install & Block")
+                }
+                OutlinedButton(
+                    onClick = onInstall,
+                    enabled = decision.report.isValidPackage,
+                    modifier = Modifier.fillMaxWidth().testTag("apk_approve_install_button"),
+                ) {
+                    Icon(Icons.Rounded.Android, contentDescription = null, modifier = Modifier.padding(end = 6.dp))
+                    Text(
+                        when {
+                            !decision.report.isValidPackage -> "Invalid APK (Cannot Install)"
+                            isHighRisk -> "Install Anyway (Package Manager)"
+                            else -> "Install (Package Manager)"
+                        },
+                    )
+                }
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.align(Alignment.End),
+                ) {
+                    Text("Cancel")
+                }
+            }
+        },
+    )
+}
+
 @Composable
 fun ApkAndLogsSubScreen(state: DashboardUiState, vm: CyberShieldViewModel) {
     BackHandler { vm.closeSubScreen() }
+    val context = LocalContext.current
 
     val apkPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.scanApkUri(uri)
     }
+    val apkFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) vm.scanDeviceApkFolder(uri)
+    }
     val logPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.scanLogFileUri(uri)
+    }
+
+    state.pendingApkDecision?.let { decision ->
+        ApkInstallDecisionDialog(
+            decision = decision,
+            onInstall = { vm.approveAndInstallApk(context) },
+            onBlock = { vm.declineAndBlockApk() },
+            onShareReport = { vm.shareApkThreatReport(context, decision) },
+            onDismiss = { vm.dismissApkDecision() },
+        )
     }
 
     LazyColumn(
@@ -79,35 +227,91 @@ fun ApkAndLogsSubScreen(state: DashboardUiState, vm: CyberShieldViewModel) {
         item {
             CyberCard(borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatusPill("PRE-INSTALL", MaterialTheme.colorScheme.primary)
-                    StatusPill("SHA-256 + STATIC", CyberSky)
+                    StatusPill("PRE-INSTALL GATE", MaterialTheme.colorScheme.primary)
+                    StatusPill("DEVICE APK SCAN", CyberSky)
                 }
-                Text("Inspect APK Files Before Installing", style = MaterialTheme.typography.titleMedium)
+                Text("Scan APK Files on Device", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    text = "Pick any downloaded .apk file (or share/open it with AI CyberShield) to inspect its SHA-256 hash, signing certificate, targetSdk, debuggable flag, dangerous permission combos, and hidden embedded .apk/.jar/.dex payloads.",
+                    text = "Scan a single .apk file or select a device folder (like Downloads) to check every APK stored there for risk, SHA-256 hash, and critical permissions — then choose Install or Do Not Install & Block.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Button(
-                    onClick = { apkPicker.launch(arrayOf("application/vnd.android.package-archive", "*/*")) },
-                    enabled = !state.isScanning,
-                    modifier = Modifier.fillMaxWidth().testTag("pick_apk_button"),
-                ) {
-                    if (state.isScanning) {
-                        CircularProgressIndicator(
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.height(18.dp).width(18.dp),
-                        )
-                    } else {
-                        Icon(Icons.Rounded.Android, contentDescription = null, modifier = Modifier.padding(end = 6.dp))
-                        Text("Pick APK to Scan")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = { apkPicker.launch(arrayOf("application/vnd.android.package-archive", "*/*")) },
+                        enabled = !state.isScanning,
+                        modifier = Modifier.weight(1f).testTag("pick_apk_button"),
+                    ) {
+                        if (state.isScanning) {
+                            CircularProgressIndicator(
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.height(18.dp).width(18.dp),
+                            )
+                        } else {
+                            Icon(Icons.Rounded.Android, contentDescription = null, modifier = Modifier.padding(end = 4.dp))
+                            Text("Pick APK")
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { apkFolderPicker.launch(null) },
+                        enabled = !state.isScanning,
+                        modifier = Modifier.weight(1f).testTag("scan_apk_folder_button"),
+                    ) {
+                        Text("Scan Folder")
                     }
                 }
                 Text(
-                    text = "Android prevents third-party apps from silently intercepting another app's installer. Open or share an APK here before confirming install.",
+                    text = "Zero-permission Storage Access Framework keeps your files private while letting you scan every APK in Downloads or any chosen folder.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+
+        if (state.deviceApkResults.isNotEmpty()) {
+            item {
+                Text("APKs Found on Device (${state.deviceApkResults.size})", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground)
+            }
+            items(state.deviceApkResults, key = { "dev_${it.report.entity.sha256}_${it.report.entity.fileName}" }) { item ->
+                val sc = item.report.entity
+                val isBlocked = item.alreadyBlocked != null
+                val c = if (isBlocked || sc.riskScore >= 65) CyberDanger else if (sc.riskScore >= 30) CyberWarning else CyberSuccess
+                CyberCard(borderColor = c.copy(alpha = 0.55f)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        StatusPill(if (isBlocked) "BLOCKED" else if (sc.riskScore >= 65) "CRITICAL" else if (sc.riskScore >= 30) "SUSPICIOUS" else "NORMAL", c)
+                        StatusPill("${sc.riskScore}/100", CyberSky)
+                    }
+                    Text(sc.fileName, style = MaterialTheme.typography.titleMedium)
+                    Text("${sc.packageName} • v${sc.versionName} • ${item.report.criticalPermissions.size} critical perms", style = MaterialTheme.typography.labelSmall, color = CyberSky)
+                    OutlinedButton(
+                        onClick = { vm.reviewDeviceApk(item) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Review / Install / Block")
+                    }
+                }
+            }
+        }
+
+        if (state.blockedApks.isNotEmpty()) {
+            item {
+                Text("Blocked APK Quarantine (${state.blockedApks.size})", style = MaterialTheme.typography.titleMedium, color = CyberDanger)
+            }
+            items(state.blockedApks, key = { "blk_${it.id}" }) { blk ->
+                CyberCard(borderColor = CyberDanger.copy(alpha = 0.55f)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        StatusPill("BLOCKED", CyberDanger)
+                        StatusPill("RISK ${blk.riskScore}/100", CyberWarning)
+                    }
+                    Text(blk.fileName, style = MaterialTheme.typography.titleMedium)
+                    Text("${blk.packageName} • SHA-256: ${blk.sha256.take(24)}…", style = MaterialTheme.typography.labelSmall, color = CyberSky)
+                    Text(blk.reason, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                        IconButton(onClick = { vm.unblockApk(blk.id) }) {
+                            Icon(Icons.Rounded.Delete, contentDescription = "Unblock APK", tint = CyberDanger)
+                        }
+                    }
+                }
             }
         }
 

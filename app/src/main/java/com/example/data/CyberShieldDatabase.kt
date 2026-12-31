@@ -115,6 +115,18 @@ interface CyberShieldDao {
     fun observeBlockedIps(): Flow<List<BlockedIpEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertBlockedApk(item: BlockedApkEntity)
+
+    @Query("SELECT * FROM blocked_apks WHERE sha256 = :sha256 OR (packageName = :pkg AND packageName != 'Unknown (invalid/corrupted manifest)') LIMIT 1")
+    suspend fun findBlockedApk(sha256: String, pkg: String): BlockedApkEntity?
+
+    @Query("DELETE FROM blocked_apks WHERE id = :id")
+    suspend fun deleteBlockedApk(id: Long)
+
+    @Query("SELECT * FROM blocked_apks ORDER BY createdAtMs DESC LIMIT 60")
+    fun observeBlockedApks(): Flow<List<BlockedApkEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveSettings(settings: AppSettingsEntity)
 
     @Query("SELECT * FROM app_settings WHERE id = 1 LIMIT 1")
@@ -140,8 +152,9 @@ interface CyberShieldDao {
         AppSettingsEntity::class,
         ApkScanEntity::class,
         BlockedIpEntity::class,
+        BlockedApkEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class CyberShieldDatabase : RoomDatabase() {

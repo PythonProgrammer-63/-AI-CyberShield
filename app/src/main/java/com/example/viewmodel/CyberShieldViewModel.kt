@@ -10,6 +10,7 @@ import com.example.data.ApkScanEntity
 import com.example.data.AppSettingsEntity
 import com.example.data.AssistantMessageEntity
 import com.example.data.AuditLogEntity
+import com.example.data.BlockedApkEntity
 import com.example.data.BlockedIpEntity
 import com.example.data.CyberShieldDatabase
 import com.example.data.InvestigationEntity
@@ -21,12 +22,14 @@ import com.example.data.ThreatEntity
 import com.example.data.UserEntity
 import com.example.data.VaultEntity
 import com.example.data.VulnerabilityEntity
+import com.example.security.ApkScanReport
 import com.example.security.ApkScanner
 import com.example.security.AppThreatAnalyzer
 import com.example.security.AttackVector
 import com.example.security.CryptoEngine
 import com.example.security.DeviceAuditor
 import com.example.security.DeviceCheck
+import com.example.security.InstallLaunchResult
 import com.example.security.LiveDeviceSnapshot
 import com.example.security.SecurityEngines
 import com.example.security.SelfDefenseEngine
@@ -62,6 +65,11 @@ enum class SubScreen {
     SETTINGS,
 }
 
+data class PendingApkDecision(
+    val report: ApkScanReport,
+    val alreadyBlocked: BlockedApkEntity?,
+)
+
 data class DashboardUiState(
     val activeUser: UserEntity? = null,
     val statusBanner: String? = null,
@@ -77,6 +85,8 @@ data class DashboardUiState(
     val notificationAccessGranted: Boolean = false,
     val postNotificationGranted: Boolean = false,
     val periodicGuardActive: Boolean = false,
+    val pendingApkDecision: PendingApkDecision? = null,
+    val deviceApkResults: List<PendingApkDecision> = emptyList(),
     val auditLogs: List<AuditLogEntity> = emptyList(),
     val threats: List<ThreatEntity> = emptyList(),
     val hosts: List<NetworkHostEntity> = emptyList(),
@@ -89,6 +99,7 @@ data class DashboardUiState(
     val alerts: List<SecurityAlertEntity> = emptyList(),
     val apkScans: List<ApkScanEntity> = emptyList(),
     val blockedIps: List<BlockedIpEntity> = emptyList(),
+    val blockedApks: List<BlockedApkEntity> = emptyList(),
     val settings: AppSettingsEntity = AppSettingsEntity(),
 )
 
@@ -104,6 +115,8 @@ class CyberShieldViewModel(application: Application) : AndroidViewModel(applicat
     private val _exitLogs = MutableStateFlow<List<String>>(emptyList())
     private val _selfDefenseChecks = MutableStateFlow<List<DeviceCheck>>(emptyList())
     private val _guardFlags = MutableStateFlow(Triple(false, false, false)) // notifListener, postNotif, jobScheduled
+    private val _pendingApkDecision = MutableStateFlow<PendingApkDecision?>(null)
+    private val _deviceApkResults = MutableStateFlow<List<PendingApkDecision>>(emptyList())
 
     private val _selectedTab = MutableStateFlow(ShieldTab.DASHBOARD)
     val selectedTab: StateFlow<ShieldTab> = _selectedTab.asStateFlow()
@@ -122,6 +135,8 @@ class CyberShieldViewModel(application: Application) : AndroidViewModel(applicat
             _exitLogs,
             _selfDefenseChecks,
             _guardFlags,
+            _pendingApkDecision,
+            _deviceApkResults,
             dao.observeAuditLogs(),
             dao.observeThreats(),
             dao.observeHosts(),
@@ -134,6 +149,7 @@ class CyberShieldViewModel(application: Application) : AndroidViewModel(applicat
             dao.observeAlerts(),
             dao.observeApkScans(),
             dao.observeBlockedIps(),
+            dao.observeBlockedApks(),
             dao.observeSettings(),
         ),
     ) { arr ->
@@ -143,17 +159,19 @@ class CyberShieldViewModel(application: Application) : AndroidViewModel(applicat
         @Suppress("UNCHECKED_CAST")
         val guard = arr[8] as Triple<Boolean, Boolean, Boolean>
         @Suppress("UNCHECKED_CAST")
-        val threats = arr[10] as List<ThreatEntity>
+        val threats = arr[12] as List<ThreatEntity>
         @Suppress("UNCHECKED_CAST")
-        val hosts = arr[11] as List<NetworkHostEntity>
+        val hosts = arr[13] as List<NetworkHostEntity>
         @Suppress("UNCHECKED_CAST")
-        val vulns = arr[12] as List<VulnerabilityEntity>
+        val vulns = arr[14] as List<VulnerabilityEntity>
         @Suppress("UNCHECKED_CAST")
-        val privacy = arr[14] as List<PrivacyEntity>
+        val privacy = arr[16] as List<PrivacyEntity>
         @Suppress("UNCHECKED_CAST")
-        val apkScans = arr[19] as List<ApkScanEntity>
+        val apkScans = arr[21] as List<ApkScanEntity>
         @Suppress("UNCHECKED_CAST")
-        val blockedIps = arr[20] as List<BlockedIpEntity>
+        val blockedIps = arr[22] as List<BlockedIpEntity>
+        @Suppress("UNCHECKED_CAST")
+        val blockedApks = arr[23] as List<BlockedApkEntity>
         val vectors = AppThreatAnalyzer.buildAttackerPerspective(
             snapshot = snap,
             hosts = hosts,
@@ -176,21 +194,24 @@ class CyberShieldViewModel(application: Application) : AndroidViewModel(applicat
             notificationAccessGranted = guard.first,
             postNotificationGranted = guard.second,
             periodicGuardActive = guard.third,
+            pendingApkDecision = arr[9] as PendingApkDecision?,
+            deviceApkResults = arr[10] as List<PendingApkDecision>,
             attackerVectors = vectors,
             attackSurfaceScore = AppThreatAnalyzer.calculateAttackSurfaceScore(vectors),
-            auditLogs = arr[9] as List<AuditLogEntity>,
+            auditLogs = arr[11] as List<AuditLogEntity>,
             threats = threats,
             hosts = hosts,
             vulnerabilities = vulns,
-            phishingChecks = arr[13] as List<PhishingEntity>,
+            phishingChecks = arr[15] as List<PhishingEntity>,
             privacyItems = privacy,
-            vaultItems = arr[15] as List<VaultEntity>,
-            investigations = arr[16] as List<InvestigationEntity>,
-            assistantMessages = arr[17] as List<AssistantMessageEntity>,
-            alerts = arr[18] as List<SecurityAlertEntity>,
+            vaultItems = arr[17] as List<VaultEntity>,
+            investigations = arr[18] as List<InvestigationEntity>,
+            assistantMessages = arr[19] as List<AssistantMessageEntity>,
+            alerts = arr[20] as List<SecurityAlertEntity>,
             apkScans = apkScans,
             blockedIps = blockedIps,
-            settings = (arr[21] as AppSettingsEntity?) ?: AppSettingsEntity(),
+            blockedApks = blockedApks,
+            settings = (arr[24] as AppSettingsEntity?) ?: AppSettingsEntity(),
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DashboardUiState())
 
@@ -408,9 +429,19 @@ class CyberShieldViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch(Dispatchers.IO) {
             val res = ApkScanner.scanApkUri(getApplication(), uri)
             _isScanning.value = false
-            res.onSuccess { scan ->
+            res.onSuccess { report ->
+                val scan = report.entity
+                val existingBlock = dao.findBlockedApk(scan.sha256, scan.packageName)
                 dao.insertApkScan(scan)
-                if (scan.riskScore >= 50) {
+                if (existingBlock != null) {
+                    dao.insertAlert(
+                        SecurityAlertEntity(
+                            severity = "CRITICAL",
+                            title = "Blocked APK Re-Opened: ${scan.fileName}",
+                            detail = "${scan.packageName} matches locally blocked APK policy (${existingBlock.reason}).",
+                        ),
+                    )
+                } else if (scan.riskScore >= 50) {
                     dao.insertAlert(
                         SecurityAlertEntity(
                             severity = if (scan.riskScore >= 65) "CRITICAL" else "WARNING",
@@ -419,12 +450,144 @@ class CyberShieldViewModel(application: Application) : AndroidViewModel(applicat
                         ),
                     )
                 }
-                logAudit("APK_SCAN", if (scan.riskScore >= 65) "CRITICAL" else if (scan.riskScore >= 30) "WARNING" else "INFO", "Pre-install APK scan: ${scan.fileName} (${scan.riskScore}/100).")
-                postBanner("${scan.verdict} (${scan.riskScore}/100)", scan.riskScore >= 30)
+                logAudit(
+                    "APK_SCAN",
+                    if (existingBlock != null || scan.riskScore >= 65) "CRITICAL" else if (scan.riskScore >= 30) "WARNING" else "INFO",
+                    "Pre-install APK scan: ${scan.fileName} (${scan.riskScore}/100)${if (existingBlock != null) " [PREVIOUSLY BLOCKED]" else ""}.",
+                )
+                _pendingApkDecision.value = PendingApkDecision(report, existingBlock)
+                postBanner(
+                    if (existingBlock != null) "WARNING: Previously blocked APK detected! Review decision below."
+                    else "Review risk & permissions for ${scan.fileName} before installing.",
+                    existingBlock != null || scan.riskScore >= 30,
+                )
             }.onFailure { err ->
                 postBanner("APK scan failed: ${err.message ?: "invalid file"}", true)
             }
         }
+    }
+
+    fun scanDeviceApkFolder(treeUri: Uri) {
+        _subScreen.value = SubScreen.APK_LOGS
+        _isScanning.value = true
+        viewModelScope.launch(Dispatchers.IO) {
+            val ctx = getApplication<Application>()
+            runCatching {
+                ctx.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+            val reports = ApkScanner.scanApksInFolderTree(ctx, treeUri, maxCount = 25)
+            val decisions = reports.map { rep ->
+                val blk = dao.findBlockedApk(rep.entity.sha256, rep.entity.packageName)
+                dao.insertApkScan(rep.entity)
+                PendingApkDecision(rep, blk)
+            }
+            _deviceApkResults.value = decisions
+            _isScanning.value = false
+            val risky = decisions.count { it.alreadyBlocked != null || it.report.entity.riskScore >= 30 }
+            logAudit("APK_FOLDER_SCAN", if (risky > 0) "WARNING" else "INFO", "Scanned device folder: ${decisions.size} APK(s) found, $risky flagged.")
+            postBanner(
+                if (decisions.isEmpty()) "No .apk files found in the selected folder."
+                else "Found ${decisions.size} APK(s) on device — $risky flagged. Tap any APK to Install or Block.",
+                risky > 0,
+            )
+        }
+    }
+
+    fun reviewDeviceApk(item: PendingApkDecision) {
+        val uriStr = item.report.sourceUri
+        if (uriStr.isNullOrBlank()) {
+            _pendingApkDecision.value = item
+            return
+        }
+        scanApkUri(Uri.parse(uriStr))
+    }
+
+    fun approveAndInstallApk(context: Context) {
+        val pending = _pendingApkDecision.value ?: return
+        val scan = pending.report.entity
+        val outcome = ApkScanner.launchPackageInstaller(context, pending.report)
+        when (outcome.result) {
+            InstallLaunchResult.LAUNCHED -> {
+                viewModelScope.launch(Dispatchers.IO) {
+                    logAudit("APK_INSTALL_HANDOFF", if (scan.riskScore >= 65) "WARNING" else "INFO", "User chose Install — opened Package Installer for ${scan.packageName}.")
+                }
+                _pendingApkDecision.value = null
+                postBanner(outcome.message)
+            }
+            InstallLaunchResult.NEEDS_INSTALL_PERMISSION -> {
+                ApkScanner.openUnknownAppSourcesSettings(context)
+                postBanner(outcome.message, true)
+            }
+            InstallLaunchResult.INVALID_APK, InstallLaunchResult.FAILED -> {
+                postBanner(outcome.message, true)
+            }
+        }
+    }
+
+    fun declineAndBlockApk() {
+        val pending = _pendingApkDecision.value ?: return
+        val scan = pending.report.entity
+        ApkScanner.clearStagedApk(pending.report.stagedFilePath)
+        _pendingApkDecision.value = null
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.upsertBlockedApk(
+                BlockedApkEntity(
+                    packageName = scan.packageName,
+                    fileName = scan.fileName,
+                    sha256 = scan.sha256,
+                    reason = "Declined & quarantined by user (${scan.verdict}, risk ${scan.riskScore}/100)",
+                    riskScore = scan.riskScore,
+                ),
+            )
+            dao.insertAlert(
+                SecurityAlertEntity(
+                    severity = "CRITICAL",
+                    title = "APK Blocked Locally: ${scan.fileName}",
+                    detail = "Quarantined ${scan.packageName} (SHA-256 ${scan.sha256.take(16)}…). Staged copy deleted.",
+                ),
+            )
+            logAudit("APK_BLOCKED", "CRITICAL", "User declined install & blocked ${scan.packageName} locally (SHA-256: ${scan.sha256.take(16)}…).")
+            postBanner("Deleted staged APK & blocked ${scan.packageName} locally (cannot block external app servers).", true)
+        }
+    }
+
+    fun dismissApkDecision() {
+        val pending = _pendingApkDecision.value
+        ApkScanner.clearStagedApk(pending?.report?.stagedFilePath)
+        _pendingApkDecision.value = null
+    }
+
+    fun unblockApk(id: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.deleteBlockedApk(id)
+            logAudit("APK_UNBLOCKED", "INFO", "Removed APK #$id from local quarantine blocklist.")
+            postBanner("Removed APK from local blocklist.")
+        }
+    }
+
+    fun shareApkThreatReport(context: Context, decision: PendingApkDecision) {
+        val scan = decision.report.entity
+        val text = buildString {
+            appendLine("AI CYBERSHIELD — SUSPICIOUS APK REPORT")
+            appendLine("File: ${scan.fileName}")
+            appendLine("Package: ${scan.packageName} (v${scan.versionName})")
+            appendLine("SHA-256: ${scan.sha256}")
+            appendLine("Risk Score: ${scan.riskScore}/100 — ${scan.verdict}")
+            appendLine("Target SDK: ${scan.targetSdk} | Debuggable: ${scan.isDebuggable}")
+            if (decision.report.criticalPermissions.isNotEmpty()) {
+                appendLine("Critical Permissions: ${decision.report.criticalPermissions.joinToString(", ")}")
+            }
+            appendLine("Findings: ${scan.findings}")
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "Suspicious APK Report: ${scan.packageName}")
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        context.startActivity(Intent.createChooser(intent, "Report Suspicious APK"))
     }
 
     fun scanLogFileUri(uri: Uri) {

@@ -161,4 +161,16 @@ data class BlockedIpEntity(
     val createdAtMs: Long = System.currentTimeMillis(),
 )
 
+@Entity(tableName = "blocked_apks", indices = [Index(value = ["sha256"], unique = true)])
+data class BlockedApkEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val packageName: String,
+    val fileName: String,
+    val sha256: String,
+    val reason: String,
+    val riskScore: Int,
+    val createdAtMs: Long = System.currentTimeMillis(),
+)
+
+
 
